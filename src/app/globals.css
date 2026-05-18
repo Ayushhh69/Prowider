@@ -153,7 +153,7 @@ body {
 
 /* ── Cards ──────────────────────────────────────────────────────── */
 .card {
-  background: var(--surface);
+  background: linear-gradient(135deg, #e0f2fe 0%, #dcfce7 100%);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   overflow: hidden;
