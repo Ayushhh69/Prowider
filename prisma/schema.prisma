@@ -1,0 +1,78 @@
+// prisma/schema.prisma
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Service {
+  id          Int      @id @default(autoincrement())
+  name        String
+  leads       Lead[]
+  allocationState AllocationState?
+
+  @@map("services")
+}
+
+model Provider {
+  id               Int               @id @default(autoincrement())
+  name             String
+  monthlyQuota     Int               @default(10) @map("monthly_quota")
+  leadAssignments  LeadAssignment[]
+
+  @@map("providers")
+}
+
+model Lead {
+  id          Int              @id @default(autoincrement())
+  name        String
+  phone       String
+  city        String
+  serviceId   Int              @map("service_id")
+  description String
+  createdAt   DateTime         @default(now()) @map("created_at")
+
+  service     Service          @relation(fields: [serviceId], references: [id])
+  assignments LeadAssignment[]
+
+  // Enforce: same phone cannot submit the same service twice
+  @@unique([phone, serviceId])
+  @@map("leads")
+}
+
+model LeadAssignment {
+  id         Int      @id @default(autoincrement())
+  leadId     Int      @map("lead_id")
+  providerId Int      @map("provider_id")
+  assignedAt DateTime @default(now()) @map("assigned_at")
+
+  lead     Lead     @relation(fields: [leadId], references: [id])
+  provider Provider @relation(fields: [providerId], references: [id])
+
+  // A provider cannot receive the same lead twice
+  @@unique([leadId, providerId])
+  @@map("lead_assignments")
+}
+
+// Persists round-robin state per service — survives server restarts
+model AllocationState {
+  id         Int     @id @default(autoincrement())
+  serviceId  Int     @unique @map("service_id")
+  lastIndex  Int     @default(0) @map("last_index")
+
+  service    Service @relation(fields: [serviceId], references: [id])
+
+  @@map("allocation_state")
+}
+
+// Ensures webhook idempotency — duplicate calls have no effect
+model WebhookEvent {
+  id             Int      @id @default(autoincrement())
+  idempotencyKey String   @unique @map("idempotency_key")
+  processedAt    DateTime @default(now()) @map("processed_at")
+
+  @@map("webhook_events")
+}
