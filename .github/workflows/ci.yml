@@ -1,0 +1,84 @@
+# Type check, build and tests on every push and pull request.
+# The integration tests run against a throwaway PostgreSQL service and the
+# local fakes in tests/helpers/fakes.mjs. No real email, SMS or payment API is called.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: prowider
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # CI-only values for a database that exists for the length of the job
+      DATABASE_URL: postgresql://postgres:ci_only_password@localhost:5432/prowider
+      APP_URL: http://localhost:5303
+      SESSION_SECRET: ci-only-session-secret-0123456789abcdef0123456789abcdef
+      ADMIN_EMAIL: admin@example.test
+      ADMIN_PASSWORD: ci-only-admin-password
+      WEBHOOK_SECRET: ci-only-webhook-secret
+      ENABLE_TEST_TOOLS: '1'
+      SMTP_HOST: 127.0.0.1
+      SMTP_PORT: '5325'
+      SMTP_FROM: Prowider <leads@example.test>
+      SMS_HTTP_URL: http://127.0.0.1:5326/sms
+      SMS_HTTP_AUTH: Bearer local-fake-token
+      RAZORPAY_KEY_ID: rzp_test_localfake
+      RAZORPAY_KEY_SECRET: local-fake-secret
+      RAZORPAY_WEBHOOK_SECRET: ci-only-razorpay-webhook-secret
+      RAZORPAY_API_BASE: http://127.0.0.1:5326/razorpay
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Apply migrations
+        run: npx prisma migrate deploy
+
+      - name: Build
+        run: npm run build
+
+      - name: Start the fakes and the app
+        run: |
+          node tests/helpers/fakes.mjs > fakes.log 2>&1 &
+          npx next start -p 5303 > app.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://localhost:5303/api/health > /dev/null && exit 0; sleep 1; done
+          cat app.log; exit 1
+
+      - name: Integration tests
+        run: npm run test:integration
+
+      - name: Logs on failure
+        if: failure()
+        run: |
+          tail -n 200 app.log || true
+          tail -n 50 fakes.log || true

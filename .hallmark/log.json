@@ -1,0 +1,64 @@
+[
+ {
+  "mode": "redesign",
+  "depth": "full",
+  "scope": "app",
+  "shape": "app screen",
+  "theme": "ink",
+  "axes": "light/grotesk-sans/chromatic-teal",
+  "hero": "none (app screens)",
+  "nav": "kept top bar, wordmark and role destinations",
+  "footer": "kept, terms and privacy",
+  "imagery": "none",
+  "photos": [],
+  "entry": "/dashboard",
+  "fingerprint": "app",
+  "sections": [
+   "home",
+   "request form",
+   "track",
+   "providers",
+   "sign in",
+   "apply",
+   "lead ledger",
+   "account",
+   "operator overview",
+   "admin providers",
+   "disputes",
+   "billing",
+   "test tools",
+   "legal"
+  ],
+  "signature": "the lead ledger: every lead a ruled row under one ink rule with its state at the row end",
+  "waived": [
+   "22"
+  ],
+  "prompt": "A lead marketplace for local home services; tone aesthetic and minimalistic: minimal, calm, restrained",
+  "date": "2026-12-25"
+ },
+ {
+  "mode": "redesign",
+  "depth": "full",
+  "scope": "app",
+  "shape": "app screen",
+  "theme": "furrow",
+  "axes": "light/grotesk-sans/warm",
+  "hero": "none (app screens)",
+  "nav": "kept top bar, wordmark and three destinations",
+  "footer": "none",
+  "imagery": "none",
+  "photos": [],
+  "entry": "/dashboard",
+  "fingerprint": "app",
+  "sections": [
+   "overview",
+   "dashboard",
+   "request form",
+   "test tools"
+  ],
+  "signature": "the provider quota book: an ink-headed page per provider with its leads ruled beneath",
+  "waived": [],
+  "prompt": "A lead distribution tool: customers request a service, providers work the leads assigned to them under a monthly quota",
+  "date": "2026-12-24"
+ }
+]

@@ -9,70 +9,323 @@ datasource db {
 }
 
 model Service {
-  id          Int      @id @default(autoincrement())
-  name        String
-  leads       Lead[]
+  id              Int               @id @default(autoincrement())
+  name            String
+  leads           Lead[]
   allocationState AllocationState?
+  providers       ProviderService[]
+  unplaced        UnplacedLead[]
 
   @@map("services")
 }
 
 model Provider {
-  id               Int               @id @default(autoincrement())
-  name             String
-  monthlyQuota     Int               @default(10) @map("monthly_quota")
-  leadAssignments  LeadAssignment[]
+  id           Int    @id @default(autoincrement())
+  name         String
+  // The plan's lead allowance for one billing cycle
+  monthlyQuota Int    @default(10) @map("monthly_quota")
+
+  // ── Public profile ──────────────────────────────────────────────
+  about String @default("")
+  city  String @default("")
+
+  // ── Lead delivery: where "you have a new lead" goes ─────────────
+  contactEmail String? @map("contact_email")
+  contactPhone String? @map("contact_phone")
+
+  // ── Matching ────────────────────────────────────────────────────
+  // Lower-cased city names or pincodes. Empty: the provider serves everywhere.
+  areas  String[] @default([])
+  // A paused provider receives no new leads until it resumes
+  paused Boolean  @default(false)
+  // 'active' receives leads. 'pending' is an application waiting for an admin; 'rejected' was turned down.
+  status String   @default("active")
+
+  // ── Billing ─────────────────────────────────────────────────────
+  planId      Int?      @map("plan_id")
+  // Start of the billing cycle. Null: quota runs on the calendar month.
+  cycleAnchor DateTime? @map("cycle_anchor")
+  // A paid plan runs until here; after it the base quota applies. Null: no end (assigned by hand).
+  paidThrough DateTime? @map("paid_through")
+  // Pay-per-lead credits (top-ups, accepted disputes). Spent once the cycle's quota is used.
+  credits     Int       @default(0)
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  plan            Plan?             @relation(fields: [planId], references: [id])
+  leadAssignments LeadAssignment[]
+  users           User[]
+  services        ProviderService[]
+  payments        Payment[]
+  notifications   Notification[]
+  disputes        Dispute[]
+  reviews         Review[]
 
   @@map("providers")
 }
 
+// Which providers a service can reach. Mandatory ones are placed first; the
+// rest form the round-robin pool, in `position` order.
+model ProviderService {
+  id         Int     @id @default(autoincrement())
+  providerId Int     @map("provider_id")
+  serviceId  Int     @map("service_id")
+  mandatory  Boolean @default(false)
+  position   Int     @default(0)
+
+  provider Provider @relation(fields: [providerId], references: [id])
+  service  Service  @relation(fields: [serviceId], references: [id])
+
+  @@unique([providerId, serviceId])
+  @@index([serviceId])
+  @@map("provider_services")
+}
+
+model User {
+  id             Int       @id @default(autoincrement())
+  email          String    @unique
+  passwordHash   String    @map("password_hash")
+  // 'admin' sees everything; 'provider' sees only its own provider's leads
+  role           String    @default("provider")
+  providerId     Int?      @map("provider_id")
+  // Raised on password change and "sign out everywhere": older cookies stop working
+  sessionVersion Int       @default(1) @map("session_version")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  lastLoginAt    DateTime? @map("last_login_at")
+
+  provider Provider? @relation(fields: [providerId], references: [id])
+  disputes Dispute[]
+
+  @@index([providerId])
+  @@map("users")
+}
+
 model Lead {
-  id          Int              @id @default(autoincrement())
-  name        String
-  phone       String
-  city        String
-  serviceId   Int              @map("service_id")
-  description String
-  createdAt   DateTime         @default(now()) @map("created_at")
+  id            Int      @id @default(autoincrement())
+  name          String
+  phone         String
+  city          String
+  pincode       String?
+  serviceId     Int      @map("service_id")
+  description   String
+  // True when the customer proved the phone number with a one-time code
+  phoneVerified Boolean  @default(false) @map("phone_verified")
+  // Screening notes for the operator, e.g. "contains_link". Empty: nothing found.
+  flags         String[] @default([])
+  // What the customer said about timing and budget: '' (not said) or one of the keys in lib/leads.ts
+  urgency       String   @default("")
+  budget        String   @default("")
+  createdAt     DateTime @default(now()) @map("created_at")
 
   service     Service          @relation(fields: [serviceId], references: [id])
   assignments LeadAssignment[]
+  reviews     Review[]
 
-  // Enforce: same phone cannot submit the same service twice
-  @@unique([phone, serviceId])
+  // Repeat enquiries are allowed after a waiting period; the check runs inside
+  // the allocation lock (see lib/allocate.ts), this index serves it.
+  @@index([phone, serviceId])
   @@map("leads")
 }
 
 model LeadAssignment {
-  id         Int      @id @default(autoincrement())
-  leadId     Int      @map("lead_id")
-  providerId Int      @map("provider_id")
-  assignedAt DateTime @default(now()) @map("assigned_at")
+  id              Int       @id @default(autoincrement())
+  leadId          Int       @map("lead_id")
+  providerId      Int       @map("provider_id")
+  assignedAt      DateTime  @default(now()) @map("assigned_at")
+  // The provider's own progress on this lead: new, contacted, won or lost
+  status          String    @default("new")
+  statusUpdatedAt DateTime? @map("status_updated_at")
+  // The first time the provider moved the lead off "new": the response time
+  firstResponseAt DateTime? @map("first_response_at")
+  // True when this lead was paid for with a credit, not the cycle's quota
+  creditSpent     Boolean   @default(false) @map("credit_spent")
+  // The provider's private note and follow-up date. Never shown to the customer or other providers.
+  note            String    @default("")
+  followUpAt      DateTime? @map("follow_up_at")
 
   lead     Lead     @relation(fields: [leadId], references: [id])
   provider Provider @relation(fields: [providerId], references: [id])
+  dispute  Dispute?
+  review   Review?
 
   // A provider cannot receive the same lead twice
   @@unique([leadId, providerId])
+  @@index([providerId, assignedAt])
   @@map("lead_assignments")
 }
 
 // Persists round-robin state per service — survives server restarts
 model AllocationState {
-  id         Int     @id @default(autoincrement())
-  serviceId  Int     @unique @map("service_id")
-  lastIndex  Int     @default(0) @map("last_index")
+  id        Int @id @default(autoincrement())
+  serviceId Int @unique @map("service_id")
+  lastIndex Int @default(0) @map("last_index")
 
-  service    Service @relation(fields: [serviceId], references: [id])
+  service Service @relation(fields: [serviceId], references: [id])
 
   @@map("allocation_state")
 }
 
-// Ensures webhook idempotency — duplicate calls have no effect
+// Ensures webhook idempotency — duplicate calls have no effect.
+// kind 'quota_reset': the row's processed_at opens a new quota window for everyone.
+// kind 'payment': a payment-provider event that has been applied.
 model WebhookEvent {
   id             Int      @id @default(autoincrement())
   idempotencyKey String   @unique @map("idempotency_key")
+  kind           String   @default("quota_reset")
   processedAt    DateTime @default(now()) @map("processed_at")
 
+  @@index([kind, processedAt])
   @@map("webhook_events")
+}
+
+// A request that could not be given its providers. Kept so the operator can follow up.
+model UnplacedLead {
+  id          Int       @id @default(autoincrement())
+  name        String
+  phone       String
+  city        String
+  pincode     String?
+  serviceId   Int       @map("service_id")
+  description String
+  reason      String
+  createdAt   DateTime  @default(now()) @map("created_at")
+  resolvedAt  DateTime? @map("resolved_at")
+
+  service Service @relation(fields: [serviceId], references: [id])
+
+  @@map("unplaced_leads")
+}
+
+// What a provider can buy. kind 'monthly': `leads` is the quota for one cycle.
+// kind 'topup': `leads` is the number of credits in the pack.
+model Plan {
+  id         Int      @id @default(autoincrement())
+  code       String   @unique
+  name       String
+  kind       String   @default("monthly")
+  leads      Int
+  // Price in the currency's minor unit (paise for INR)
+  priceMinor Int      @map("price_minor")
+  currency   String   @default("INR")
+  active     Boolean  @default(true)
+  // True for the seeded sample rows: the price is a placeholder until the owner edits it
+  isExample  Boolean  @default(false) @map("is_example")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  providers Provider[]
+  payments  Payment[]
+
+  @@map("plans")
+}
+
+model Payment {
+  id          Int       @id @default(autoincrement())
+  providerId  Int       @map("provider_id")
+  planId      Int?      @map("plan_id")
+  // 'plan' or 'topup'
+  kind        String
+  leads       Int
+  amountMinor Int       @map("amount_minor")
+  currency    String    @default("INR")
+  // 'pending' until the payment provider confirms, then 'paid'; or 'failed'
+  status      String    @default("pending")
+  // 'razorpay' or 'manual' (recorded by an admin)
+  source      String
+  // The payment provider's own id for the checkout; unique so it is applied once
+  externalId  String?   @unique @map("external_id")
+  note        String    @default("")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  paidAt      DateTime? @map("paid_at")
+
+  provider Provider @relation(fields: [providerId], references: [id])
+  plan     Plan?    @relation(fields: [planId], references: [id])
+
+  @@index([providerId])
+  @@index([status, paidAt])
+  @@map("payments")
+}
+
+// One row per delivery attempt, whatever the outcome.
+model Notification {
+  id         Int      @id @default(autoincrement())
+  // 'email', 'sms' or 'whatsapp'
+  channel    String
+  // What the message was about: 'lead_assigned', 'otp', ...
+  kind       String
+  recipient  String
+  // 'sent' only when the transport accepted it; 'failed'; 'skipped' when the channel is not configured or has no address
+  status     String
+  detail     String   @default("")
+  providerId Int?     @map("provider_id")
+  leadId     Int?     @map("lead_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  provider Provider? @relation(fields: [providerId], references: [id])
+
+  @@index([status, createdAt])
+  @@map("notifications")
+}
+
+model OtpCode {
+  id         Int       @id @default(autoincrement())
+  phone      String
+  codeHash   String    @map("code_hash")
+  attempts   Int       @default(0)
+  expiresAt  DateTime  @map("expires_at")
+  consumedAt DateTime? @map("consumed_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@index([phone, createdAt])
+  @@map("otp_codes")
+}
+
+// Fixed-window request counters for the public endpoints.
+model RateLimit {
+  key         String
+  windowStart DateTime @map("window_start")
+  count       Int      @default(0)
+
+  @@id([key, windowStart])
+  @@map("rate_limits")
+}
+
+model Dispute {
+  id           Int       @id @default(autoincrement())
+  assignmentId Int       @unique @map("assignment_id")
+  providerId   Int       @map("provider_id")
+  reason       String
+  note         String    @default("")
+  // 'open', 'accepted' (one credit returned) or 'rejected'
+  status       String    @default("open")
+  adminNote    String    @default("") @map("admin_note")
+  resolvedById Int?      @map("resolved_by_id")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  resolvedAt   DateTime? @map("resolved_at")
+
+  assignment LeadAssignment @relation(fields: [assignmentId], references: [id])
+  provider   Provider       @relation(fields: [providerId], references: [id])
+  resolvedBy User?          @relation(fields: [resolvedById], references: [id])
+
+  @@index([status])
+  @@map("disputes")
+}
+
+model Review {
+  id           Int      @id @default(autoincrement())
+  // One review per won assignment
+  assignmentId Int      @unique @map("assignment_id")
+  leadId       Int      @map("lead_id")
+  providerId   Int      @map("provider_id")
+  rating       Int
+  comment      String   @default("")
+  // An admin can take a review off the public profile
+  hidden       Boolean  @default(false)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  assignment LeadAssignment @relation(fields: [assignmentId], references: [id])
+  lead       Lead           @relation(fields: [leadId], references: [id])
+  provider   Provider       @relation(fields: [providerId], references: [id])
+
+  @@index([providerId])
+  @@map("reviews")
 }

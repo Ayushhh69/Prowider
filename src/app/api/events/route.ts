@@ -1,29 +1,22 @@
 // src/app/api/events/route.ts
-// Server-Sent Events endpoint.
-// The dashboard connects here and stays connected.
-// When a new lead is assigned, broadcast() in sse.ts pushes a message
-// to every connected client without them needing to poll or refresh.
-
-import { NextResponse } from 'next/server'
-import { addClient, removeClient } from '@/lib/sse'
+// Server-Sent Events endpoint for the dashboards. Signed-in users only: an
+// admin stream gets every event, a provider stream only its own (lib/sse.ts).
 import { randomUUID } from 'crypto'
+import { requireUser, route } from '@/lib/http'
+import { addClient, removeClient } from '@/lib/sse'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
 
-export async function GET() {
+export const GET = route('events', async () => {
+  const user = await requireUser()
   const clientId = randomUUID()
 
   const stream = new ReadableStream({
     start(controller) {
-      // Register this client
-      addClient(clientId, controller)
-
-      // Send an initial heartbeat so the client knows the connection is alive
-      const heartbeat = new TextEncoder().encode(
-        `event: connected\ndata: ${JSON.stringify({ clientId })}\n\n`
-      )
-      controller.enqueue(heartbeat)
+      addClient({ id: clientId, controller, role: user.role, providerId: user.providerId })
+      // An initial message so the client knows the connection is alive
+      controller.enqueue(new TextEncoder().encode(`event: connected\ndata: ${JSON.stringify({ clientId })}\n\n`))
     },
     cancel() {
       // Client disconnected (tab closed, navigation, etc.)
@@ -39,4 +32,4 @@ export async function GET() {
       'X-Accel-Buffering': 'no', // Disable Nginx buffering for SSE
     },
   })
-}
+})

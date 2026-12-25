@@ -1,13 +1,22 @@
 // src/app/api/test/generate-leads/route.ts
 // Generates 10 leads simultaneously to stress-test concurrency handling.
 // Each lead gets a unique phone number and rotates across services.
+// Only exists when ENABLE_TEST_TOOLS=1 (otherwise it answers 404), and only for an admin.
 
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
-import { allocateLead } from '@/lib/allocate'
+import { createLeadWithAllocation } from '@/lib/allocate'
 import { broadcast } from '@/lib/sse'
+import { testToolsDisabledResponse, testToolsEnabled } from '@/lib/testTools'
+import { currentUser } from '@/lib/auth'
+import { log } from '@/lib/log'
 
 export async function POST() {
+  if (!testToolsEnabled()) return testToolsDisabledResponse()
+  const user = await currentUser()
+  if (!user) return NextResponse.json({ error: 'Sign in to continue' }, { status: 401 })
+  if (user.role !== 'admin') return NextResponse.json({ error: 'Admins only' }, { status: 403 })
+
   try {
     const timestamp = Date.now()
     const services = [1, 2, 3]
@@ -25,11 +34,8 @@ export async function POST() {
     // Fire all 10 lead creations concurrently — this is the concurrency test
     const results = await Promise.allSettled(
       leadPayloads.map(async (payload) => {
-        const lead = await prisma.lead.create({
-          data: payload,
-          include: { service: true },
-        })
-        const assignedProviderIds = await allocateLead(lead.id, lead.serviceId)
+        // Lead and assignments in one transaction: a failure leaves nothing behind
+        const { lead, assigned } = await createLeadWithAllocation(payload)
 
         const assignments = await prisma.leadAssignment.findMany({
           where: { leadId: lead.id },
@@ -48,7 +54,7 @@ export async function POST() {
           })),
         }
 
-        broadcast('lead_assigned', result)
+        broadcast('lead_assigned', { leadId: lead.id, providerIds: assigned }, assigned)
         return result
       })
     )
@@ -66,7 +72,7 @@ export async function POST() {
       leads: succeeded,
     })
   } catch (err) {
-    console.error('POST /api/test/generate-leads error:', err)
+    log.error('route_error', { route: 'test/generate-leads', err })
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
   }
 }

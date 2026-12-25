@@ -1,70 +1,43 @@
 // src/app/api/webhook/reset-quota/route.ts
 //
-// WEBHOOK IDEMPOTENCY
-// ───────────────────────────────────────────────────────────────────
-// The caller must include an `idempotency_key` (UUID) in the request body.
-// On first call: quota is reset and the key is stored in `webhook_events`.
-// On repeat calls with the same key: the key is found, nothing is changed,
-// and we return 200 (success) to the caller — idempotent by design.
+// Opens a fresh quota window for every provider, once per idempotency key.
+// Billing cycles now roll over by themselves (lib/billing/cycle.ts); this
+// stays as the operator's override and for machines that already call it.
 //
-// This prevents quota from being reset multiple times if the payment gateway
-// retries the webhook due to a timeout or network error.
-// ───────────────────────────────────────────────────────────────────
+// Who may call it:
+//  - a machine that sends WEBHOOK_SECRET in the `x-webhook-secret` header, or
+//  - a signed-in admin (the admin screen's button).
+// Nobody else, in any environment. Without WEBHOOK_SECRET the machine path is
+// closed and only an admin session works.
+//
+// Idempotency: the caller sends an `idempotency_key`. The first call stores it
+// in `webhook_events`; its `processed_at` IS the reset. A repeated key changes
+// nothing and still answers 200, so a retry after a timeout is safe.
+import { currentUser } from '@/lib/auth'
+import { body, HttpError, json, route } from '@/lib/http'
+import { quotaResetBody, resetQuota, webhookSecretMatches, WEBHOOK_SECRET_HEADER } from '@/lib/quotaReset'
 
-import { NextRequest, NextResponse } from 'next/server'
-import { prisma } from '@/lib/db'
-import { broadcast } from '@/lib/sse'
-
-export async function POST(req: NextRequest) {
-  try {
-    const body = await req.json()
-    const { idempotency_key } = body
-
-    if (!idempotency_key || typeof idempotency_key !== 'string') {
-      return NextResponse.json(
-        { error: 'idempotency_key is required in request body' },
-        { status: 400 }
-      )
+export const POST = route(
+  'webhook/reset-quota',
+  async (req) => {
+    const header = req.headers.get(WEBHOOK_SECRET_HEADER)
+    if (header !== null) {
+      if (!webhookSecretMatches(header)) throw new HttpError(401, 'Invalid webhook secret')
+    } else {
+      const user = await currentUser()
+      if (!user) throw new HttpError(401, 'Send the webhook secret, or sign in as an admin')
+      if (user.role !== 'admin') throw new HttpError(403, 'Admins only')
+      // A browser call rides on the cookie, so it must come from this site
+      const origin = req.headers.get('origin')
+      if (origin && new URL(origin).host !== (req.headers.get('x-forwarded-host') ?? req.headers.get('host'))) throw new HttpError(403, 'Cross-site request refused')
     }
 
-    // ── Check if this webhook was already processed ───────────────────────
-    const existing = await prisma.webhookEvent.findUnique({
-      where: { idempotencyKey: idempotency_key },
-    })
-
-    if (existing) {
-      return NextResponse.json(
-        {
-          success: true,
-          duplicate: true,
-          message: 'Webhook already processed — no changes made',
-          processedAt: existing.processedAt,
-        },
-        { status: 200 }
-      )
+    const { idempotency_key } = await body(req)
+    if (!idempotency_key || typeof idempotency_key !== 'string' || idempotency_key.length > 200) {
+      throw new HttpError(400, 'idempotency_key is required in request body')
     }
-
-    // ── Process: reset all provider quotas to 10 ──────────────────────────
-    await prisma.$transaction([
-      // Reset monthly quota on all providers
-      prisma.provider.updateMany({ data: { monthlyQuota: 10 } }),
-      // Record this webhook key to prevent reprocessing
-      prisma.webhookEvent.create({ data: { idempotencyKey: idempotency_key } }),
-    ])
-
-    // ── Broadcast quota reset to dashboards ───────────────────────────────
-    broadcast('quota_reset', { message: 'Provider quotas have been reset to 10' })
-
-    return NextResponse.json(
-      {
-        success: true,
-        duplicate: false,
-        message: 'Quota reset successful for all providers',
-      },
-      { status: 200 }
-    )
-  } catch (err) {
-    console.error('POST /api/webhook/reset-quota error:', err)
-    return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
-  }
-}
+    // ── Reset once per key; a repeated key is a no-op ─────────────────────
+    return json(quotaResetBody(await resetQuota(idempotency_key)))
+  },
+  { crossSite: true }
+)

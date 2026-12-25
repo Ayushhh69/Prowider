@@ -1,0 +1,16 @@
+{
+ "scanned": "2026-12-25",
+ "findings": {
+  "fonts": "Epilogue 400/600/700 and IBM Plex Mono 400 via a Google Fonts link (src/app/layout.tsx)",
+  "palette": "OKLCH role tokens in src/app/tokens.css (Ink: white paper, hueless ink, one teal)",
+  "motion": "CSS transitions on state only",
+  "spacing": "the scaffold's --space scale",
+  "framework": "Next.js 16 app router, React 18, Prisma 5 on PostgreSQL"
+ },
+ "preserve": [
+  "the Prowider wordmark text",
+  "every route, handler, field and API call",
+  "design.md (Ink)"
+ ],
+ "introduce": []
+}

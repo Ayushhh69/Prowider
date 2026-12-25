@@ -1,80 +1,82 @@
 // src/app/page.tsx
 import Link from 'next/link'
-import Nav from '@/components/Nav'
+import Shell from '@/components/Shell'
+import { prisma } from '@/lib/db'
 
-export default function Home() {
+export const dynamic = 'force-dynamic'
+
+export default async function Home() {
+  const [services, providers, reviews] = await Promise.all([
+    prisma.service.findMany({ orderBy: { id: 'asc' } }),
+    prisma.provider.count({ where: { status: 'active' } }),
+    prisma.review.count({ where: { hidden: false } }),
+  ])
+
   return (
-    <>
-      <Nav />
-      <main className="page">
-        <div style={{ maxWidth: 640 }}>
-          <div className="page-tag">Prowider System</div>
-          <h1 className="page-title">Mini Lead<br />Distribution</h1>
-          <p className="page-subtitle" style={{ marginTop: 16, fontSize: 15, lineHeight: 1.7 }}>
-            A simplified lead generation and distribution platform. Customers submit service enquiries.
-            The system automatically assigns leads to providers based on business rules, quotas, and fair rotation.
+    <Shell>
+      <div className="overview">
+        <div className="overview-intro">
+          <h1>One request, up to three local providers</h1>
+          <p className="lead">
+            Say what you need done. We pass it to providers who cover your area and have room for the work, and they call you back.
           </p>
-
-          <div style={{ marginTop: 40, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-            <Link href="/request-service" className="btn btn-primary btn-lg">
-              Submit a Lead →
+          <div className="actions">
+            <Link href="/request-service" className="btn btn-primary">
+              Request a service
             </Link>
-            <Link href="/dashboard" className="btn btn-outline btn-lg">
-              View Dashboard
+            <Link href="/track" className="btn">
+              Track a request
             </Link>
-          </div>
-
-          <div className="grid-3" style={{ marginTop: 48 }}>
-            {[
-              { label: 'Services', value: '3', desc: 'Available service types' },
-              { label: 'Providers', value: '8', desc: 'Active service providers' },
-              { label: 'Quota', value: '10', desc: 'Monthly leads per provider' },
-            ].map((s) => (
-              <div key={s.label} className="card">
-                <div className="card-body">
-                  <div className="stat-value text-accent">{s.value}</div>
-                  <div className="stat-label" style={{ marginTop: 4 }}>{s.label}</div>
-                  <div style={{ marginTop: 8, fontSize: 11, color: 'var(--text-dim)' }}>{s.desc}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="card" style={{ marginTop: 24 }}>
-            <div className="card-header">
-              <span className="card-title">Assignment Rules</span>
-            </div>
-            <div className="card-body">
-              <table style={{ width: '100%', fontSize: 12 }}>
-                <thead>
-                  <tr>
-                    <th>Service</th>
-                    <th>Mandatory</th>
-                    <th>Pool</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td><span className="badge badge-accent">Service 1</span></td>
-                    <td>Provider 1</td>
-                    <td className="text-muted">Providers 2, 3, 4</td>
-                  </tr>
-                  <tr>
-                    <td><span className="badge badge-accent">Service 2</span></td>
-                    <td>Provider 5</td>
-                    <td className="text-muted">Providers 6, 7, 8</td>
-                  </tr>
-                  <tr>
-                    <td><span className="badge badge-accent">Service 3</span></td>
-                    <td>Provider 1 + Provider 4</td>
-                    <td className="text-muted">Providers 2, 3, 5, 6, 7, 8</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
           </div>
         </div>
-      </main>
-    </>
+
+        <dl className="stats stats-3">
+          <div>
+            <dt>Services</dt>
+            <dd>{services.length}</dd>
+          </div>
+          <div>
+            <dt>Providers</dt>
+            <dd>{providers}</dd>
+          </div>
+          <div>
+            <dt>Customer reviews</dt>
+            <dd>{reviews}</dd>
+          </div>
+        </dl>
+      </div>
+
+      <section className="steps" aria-label="How it works">
+        <ol>
+          <li>
+            <h3>Send one request</h3>
+            <p>Name, phone, city and what you need. We confirm your number with a code, so providers know the request is real.</p>
+          </li>
+          <li>
+            <h3>Providers call you</h3>
+            <p>Your request goes to at most three providers, in turn, so no one firm takes every job. You get a reference to follow it.</p>
+          </li>
+          <li>
+            <h3>Choose, then review</h3>
+            <p>Pick who you like. Once the job is agreed you can leave a review that other customers see on the provider&rsquo;s profile.</p>
+          </li>
+        </ol>
+      </section>
+
+      <section className="split" aria-labelledby="pro-title">
+        <div>
+          <h2 id="pro-title">For providers</h2>
+          <p>Leads come to you by email the moment they are assigned. Set the areas you cover, pause when you are busy, and report a bad lead to get the credit back.</p>
+        </div>
+        <div className="actions">
+          <Link href="/apply" className="btn">
+            Apply to join
+          </Link>
+          <Link href="/providers" className="btn">
+            See our providers
+          </Link>
+        </div>
+      </section>
+    </Shell>
   )
 }
